@@ -148,6 +148,39 @@ The saved user PSTATE (in `thread->machine.upcb`) only affects tag checks when t
 
 ---
 
+## Vector 7: Exception Port kcall via JOP Disable (CONFIRMED VIABLE)
+
+**Concept**: Use kwrite to disable JOP (PAC for branch targets) on a target thread,
+then set up a Mach exception port handler. When the thread faults, the exception reply
+supplies unsigned PC/LR which the kernel installs without PAC validation.
+
+**What we know (confirmed via iOS 27.2.1 kernelcache disassembly)**:
+- `machine_thread_set_state` PAC validator at VA 0xfffffe000adb3a40
+- Checks `thread->machine.flags` (TPIDR_EL1 + 0x100), bit 0
+- When bit 0 is set: `tbnz x8, #0, skip_pac` → sets `__flags = NO_PTRAUTH (1)` → returns KERN_SUCCESS
+- All PAC signing/verification is completely skipped
+- No ANE model loads needed — only kread + kwrite via Terminus socket carrier
+- lara-f2 already implements this exact mechanism in `rc_term_disable_user_jop_save()`
+
+**Feasibility**: YES — CONFIRMED
+
+**Implementation (already in lara-f2)**:
+```
+1. kwrite: set bit 0 at thread + 0x100 (machine.flags)
+2. Register Mach exception port on target thread (userspace API)
+3. Exception reply provides unsigned PC/LR
+4. Kernel skips PAC, installs values via SPTM write helpers
+5. Thread resumes execution at attacker-controlled PC
+```
+
+**Risk**: None — the kernel intentionally supports this for JOP-disabled threads.
+The only requirement is kread/kwrite, which Terminus socket carrier provides on MTE
+hardware without touching tagged memory.
+
+See [thread-set-state-analysis.md](thread-set-state-analysis.md) for full disassembly.
+
+---
+
 ## Summary
 
 | # | Vector | Feasible | Key Blocker |
@@ -158,11 +191,18 @@ The saved user PSTATE (in `thread->machine.upcb`) only affects tag checks when t
 | 4 | Tag storage write | No | SPTM domain ownership |
 | 5 | Untagged memory targeting | Maybe | Need to find useful untagged zones |
 | 6 | TikTag speculative leak | No | TCE + doesn't fix DMA tag update |
+| **7** | **Exception port kcall** | **YES** | **None — confirmed in kernelcache** |
 
 ## Recommended Path
 
-Skip direct MTE bypass. The most viable paths are:
+**Primary: Exception port kcall (Vector 7)**. Confirmed in iOS 27.2.1 kernelcache
+disassembly. The JOP disable flag at thread+0x100 bypasses all PAC validation in
+`machine_thread_set_state`. lara-f2 already implements this. No MTE bypass needed
+because the attack path is:
+1. Terminus socket carrier → kread/kwrite (ICMPv6, no tagged memory)
+2. kwrite to JOP flag → exception port kcall (no ANE DMA, no tagged memory)
 
-1. **Data-only exploitation** (avoid kcall entirely, decompose into kread/kwrite)
-2. **Untagged memory targeting** (redirect DMA to zones without MTE)
-3. **Alternative kcall** without additional ANE model loads (see [alternative-kcall.md](alternative-kcall.md))
+**Fallback paths** (if JOP disable is hardened in future iOS):
+1. Data-only exploitation (decompose features into kread/kwrite)
+2. Untagged memory targeting (redirect operations to untagged zones)
+3. PAC gadgets (none found in current kernelcache — see [pac-gadgets.md](pac-gadgets.md))
