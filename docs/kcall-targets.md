@@ -130,3 +130,53 @@ Applicable patterns from the W0lfSword exploit toolkit:
 | Terminus-16Pro27.2 | ANE carrier planes | A19 validated, 50k reads | Carrier reference |
 | Szymon120000/0x1Break | IOSurface race | No KRW achieved | Alternative path |
 | kaffeindecaf/W0lfSword | DarkSword (CVE-2025-43520) | A19 unsupported | API patterns |
+
+## 8. DarkSword Sandbox Escape Techniques (CVE-2025-43520)
+
+From RRR3d/DarkSword analysis:
+
+### MAC Label Zeroing
+1. Walk proc → ucred → cr_label → sandbox extension set
+2. Zero the path data → extension becomes unconstrained
+3. Only requires kwrite, no kcall needed
+
+### launchd Token Issuance (requires kcall)
+1. RemoteCall into launchd (pid 1)
+2. Call sandbox_extension_issue_file for target paths:
+   - /private/var/Keychains/, /private/var/keybags/
+   - /private/var/mobile/Library/SMS/
+   - /private/var/mobile/Media/DCIM/
+   - /private/var/mobile/Library/Safari/
+   - /private/var/mobile/Library/Health/
+3. Consume tokens in exploit process
+
+### MIG Filter Bypass (iOS 18.4+)
+1. Hold sandbox evaluation lock in kernel memory
+2. Scan thread stacks for sandbox evaluation function
+3. Overwrite return value to allow
+4. Release lock
+
+## 9. Credential Race (Dopamine PR #1101 technique)
+
+**NOT a true PPL/SPTM bypass** (rejected by maintainer).
+
+Race the kernel stack model in kauth_cred_alloc():
+1. Worker thread loops setuid(getuid())
+2. Kernel rebuilds cred model on kernel stack at kstackptr - 0x2f8
+3. Race: overwrite model+0x18 (uid/ruid) with 0 before zalloc_ro_mut commits
+4. If race wins, fresh cred allocated with uid 0
+
+**iOS 27.2.1 applicability**: UNKNOWN
+- Offsets are for iOS 17.7 (21H16), all different on 27.2.1
+- Stack layout may differ significantly
+- SPTM may add additional protections on the commit path
+- Requires reliable kstackptr resolution per-thread
+
+## 10. Upstream lara-f2 Status (Issue #165)
+
+The exact same ESR 0x96000011 MTE tag fault in aned/AppleH16ANEInterface.
+- Confirmed on iPhone 17 Pro Max (iOS 27 Beta 4) and iPhone18,2 (iOS 27.2.1)
+- v1.1.1: "RemoteCall fails without panic" (ANE backend released, but RC unavailable)
+- v1.1.3: MTE/wide-VA selftest made read-only, auto-resume disabled
+- **No maintainer-confirmed fix as of 2026-12-28**
+- Our v4 fix (pipe count zeroing + ANE release) is the first attempt at root cause mitigation

@@ -108,6 +108,11 @@ See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier s
 - [`docs/dma-corruption-analysis.md`](docs/dma-corruption-analysis.md) — ANE DMA corruption pattern deep analysis
 - [`docs/aned-panic-fix.md`](docs/aned-panic-fix.md) — aned panic fix: pipe count zeroing approach
 - [`docs/tco-analysis.md`](docs/tco-analysis.md) — PSTATE.TCO analysis
+- [`docs/sptm-dispatch-table.md`](docs/sptm-dispatch-table.md) — SPTM dispatch table analysis
+- [`docs/escalation-targets.md`](docs/escalation-targets.md) — Post-exploit escalation targets
+- [`docs/exception-return-architecture.md`](docs/exception-return-architecture.md) — Exception return architecture
+- [`docs/kcall-targets.md`](docs/kcall-targets.md) — kcall target functions and community exploits
+- [`docs/sandbox-escape-analysis.md`](docs/sandbox-escape-analysis.md) — Sandbox escape techniques (data-only + kcall)
 
 ## aned Panic Fix
 
@@ -135,16 +140,31 @@ port to find the ANE engine descriptor object, then zero the pipe_count field at
   check wraps, allowing spill into neighboring ucred slots
 - [Jamf MTE research](https://www.jamf.com/blog/arm-mte-apple-mie-memory-safety-ios-kernel-vulnerability-research/):
   MIE on iPhone 17 catches UAF as tag check faults (1/16 collision per attempt)
-- Upstream lara-f2 issues #140, #41, #20: same ANE kext+0x7fc74 crash on A19/A20 Pro
+- Upstream lara-f2 issues #140, #41, #20, #165: same ANE kext+0x7fc74 crash on A19/A20 Pro
+- [Terminus-16Pro27.2](https://github.com/6t9vnkg27p-web/Terminus-16Pro27.2):
+  iPhone 18 Pro (A19) validated with 50k reads and 2.5k write-and-restore cycles
+- [MTEscape (KAIST)](https://github.com/kaist-hacking/MTEscape):
+  Linux async MTE race bypass — does NOT apply to Apple's synchronous mode
+- [a19_mie (ercihan)](https://github.com/ercihan/a19_mie):
+  5-paper TOCTOU tag gen race investigation — all negative results
+- [W0lfSword](https://github.com/kaffeindecaf/W0lfSword):
+  DarkSword exploit toolkit — A19 explicitly unsupported due to MIE
+- [DarkSword (RRR3d)](https://github.com/RRR3d/DarkSword):
+  Full exploit chain analysis — sandbox escape via MAC label + launchd tokens
+- [FilzaSlop](https://github.com/0xjohnnydev/FilzaSlop):
+  Data-only sandbox escape via extension path patching (proc→ucred→cr_label→sandbox)
+- [Dopamine PR #1101](https://github.com/opa334/Dopamine/pull/1101):
+  Credential race on kauth_cred_alloc stack model — rejected, "not a true PPL bypass"
 
 ## Next Steps
 
-1. **Device test** of pipe count zeroing fix on iPhone 17 Pro Max (27.2.1)
+1. **Device test** of v4 IPA (pipe count zeroing + ANE backend release) on iPhone 17 Pro Max (27.2.1)
 2. **Test RemoteCall session** with JOP disable flag after pipe count fix
-3. **HWX model modification** (Approach C): shift DMA OOB write target to avoid
+3. **Sandbox escape**: implement data-only extension path patching (Technique 1)
+4. **Credential escalation**: resolve zone_id for PROC_RO, call _zalloc_ro_mut via kcall
+5. **HWX model modification** (Approach C): shift DMA OOB write target to avoid
    corrupting engine_obj+0xa0 entirely — eliminates the race condition
-4. **MTE zone mapping**: run mte_enumerate_zones() to determine which zones are tagged
-5. **Tag learning**: if zones are tagged, determine if tags can be learned via info leak
+6. **MTE zone mapping**: run mte_enumerate_zones() to determine which zones are tagged
 
 ## Constraints
 
