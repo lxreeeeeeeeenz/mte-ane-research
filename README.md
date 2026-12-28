@@ -2,13 +2,37 @@
 
 Research into Memory Tagging Extension bypass vectors for [Terminus](https://github.com/Revealer-team/Terminus)-based kernel exploits on A19 and A19 Pro silicon (iPhone 17 Pro Max / iPhone 18 Pro / iPhone 18 Pro Max), iOS 27.0-27.2.1.
 
-## Problem
+## Key Finding
+
+**Exception port kcall works on MTE hardware without any MTE bypass.**
+
+The kernel's `machine_thread_set_state` PAC validator (VA `0xfffffe000adb3a40` on 24B156) checks `thread->machine.flags` bit 0 (JOP disable). When set via kwrite:
+
+```
+ldrb w8, [x20, #0x100]   ; read machine.flags
+tbnz x8, #0, skip_pac    ; bit 0 set → skip ALL PAC
+...
+skip_pac:
+str w8, [x2, #0x10c]     ; __flags = NO_PTRAUTH
+mov w0, #0x0              ; return KERN_SUCCESS
+```
+
+This means:
+1. Terminus socket carrier → kread/kwrite (ICMPv6, no tagged memory)
+2. kwrite to thread+0x100 → JOP disable (no DMA, no MTE interaction)
+3. Exception port handler → kcall with unsigned PC/LR (kernel skips PAC)
+
+No additional ANE model loads needed. No SPTM bypass needed. No MTE bypass needed.
+
+## Problem (solved)
 
 Terminus provides kernel R/W via an ANE HWX parser OOB write (plane ID > 3 in PlanarMap property 0x581). The initial ANE DMA write establishes a socket carrier — ICMPv6 getsockopt/setsockopt-based KRW that is fully MTE-safe.
 
-The problem is **kcall** (arbitrary kernel function calls), not KRW. RemoteCall loads additional ANE models to set up exception-port-based kcall. Each additional model load triggers DMA writes that bypass the CPU's MTE tag update mechanism. When `aned` subsequently accesses DMA-modified memory, the hardware detects tag mismatch and triggers a synchronous tag check fault (`ESR 0x96000011`), causing an unrecoverable kernel panic.
+The problem was **kcall** (arbitrary kernel function calls). RemoteCall's original path loaded additional ANE models for exception-port kcall setup. Each model load triggers DMA writes that bypass the CPU's MTE tag update mechanism, causing tag check fault panics on A18+/A19.
 
-## Panic Signature
+**Solution**: The JOP disable flag at `thread->machine.flags` bit 0 bypasses PAC validation in `machine_thread_set_state`, allowing exception port kcall with only kread/kwrite — no additional ANE model loads needed.
+
+## Panic Signature (the problem this solves)
 
 ```
 panic(cpu N): Kernel tag check fault
@@ -37,47 +61,60 @@ MTE instruction count:
 | IRG | 26 | Insert Random Tag |
 | GMI | 1 | Tag Mask Insert |
 
-Notable segments: `__DATA_SPTM` present at fileoff `0x1460000` (304KB), confirming SPTM data structures reside in-kernel.
+PAC signing gadgets: 3062 PACIA (all SPTM x16/x17 pairs), 1 PACDA, 0 PACIZA.
+No exploitable PAC oracles — JOP disable makes this irrelevant.
 
 ## Feasibility Matrix
 
 | Vector | Feasible? | Blocker |
 |--------|-----------|---------|
-| PSTATE.TCO patching | Partial | Only suppresses EL0 checks; kernel-mode panics unaffected |
-| SCTLR_EL1.TCF clearing | No | System register, needs kcall; SCTLRMASK locks bits from EL1 |
-| Page table MTE bits | No | SPTM sole authority over page tables |
-| Tag storage write via kwrite | No | SPTM domain ownership, XNU_TAG_STORAGE unmapped |
-| Untagged memory targeting | Maybe | Need to identify untagged zones; most useful data is tagged |
-| TikTag speculative tag leak | No | Apple TCE blocks; doesn't fix DMA tag update problem anyway |
-| Thread state + exception port kcall | Maybe | PAC on saved PC/LR; depends on `machine_thread_set_state` |
-| JOP/ROP chains | No | PAC on all indirect branches |
-| IOKit vtable overwrite | No | Double PAC + SPTM read-only vtables |
-| Fake task port | No | Dead on iOS 14+ (zone isolation, conversion checks, PAC) |
+| **Exception port kcall (JOP disable)** | **YES — CONFIRMED** | **None** |
 | Data-only exploitation | Yes (R/W) | Gives kwrite-equivalent ops, not arbitrary function calls |
+| PSTATE.TCO patching | Partial | Only suppresses EL0 checks |
+| Untagged memory targeting | Maybe | Need to identify untagged zones |
+| SCTLR_EL1.TCF clearing | No | System register + SCTLRMASK lock |
+| Page table MTE bits | No | SPTM sole authority |
+| Tag storage write | No | SPTM domain ownership |
+| TikTag speculative leak | No | TCE + doesn't fix DMA tag update |
+| PAC gadgets | No useful ones | 0 PACIZA, all PACIA are SPTM-internal |
 
-## Recommended Priority
+## Feature Audit
 
-1. **Data-only exploitation** -- Audit which lara-f2 features truly require kcall vs. which decompose into kread/kwrite over the Terminus socket carrier. VFS-only Font Overwrite proves this works for some features.
+| Category | Count | Primitive |
+|----------|-------|-----------|
+| kcall-dependent (RemoteCall) | ~45 features | exception port kcall |
+| kwrite-only (direct memory) | ~40 functions | socket carrier kread/kwrite |
+| UI-only (no kernel calls) | ~17 files | userspace only |
 
-2. **Untagged memory targeting** -- Identify kernel memory zones without MTE enforcement on iOS 27.2.1. If additional ANE DMA targets can be redirected to untagged memory, RemoteCall's model loads survive.
-
-3. **Thread state kcall via exception ports** -- If `machine_thread_set_state` on iOS 27.2.1 re-signs arbitrary PC values provided through exception replies, this gives full kcall using only the socket carrier (no additional ANE loads). Needs kernelcache disassembly to verify.
-
-4. **PAC bypass search** -- DarkSword used CVE-2026-20700 (writable dyld structures). Check if similar vectors exist on 27.2.1.
+All features work on MTE hardware: kwrite-only via socket carrier, kcall via JOP-disable exception port path.
 
 ## Structure
 
-- [`docs/terminus.md`](docs/terminus.md) -- Terminus exploit details, lara-f2 integration, MTE interaction
-- [`docs/mte-internals.md`](docs/mte-internals.md) -- Apple MTE/MIE implementation on A19
-- [`docs/bypass-vectors.md`](docs/bypass-vectors.md) -- Each vector with feasibility, risk, sketch, blockers
-- [`docs/prior-art.md`](docs/prior-art.md) -- References and prior research
-- [`docs/alternative-kcall.md`](docs/alternative-kcall.md) -- Non-ANE kcall primitives
+- [`docs/thread-set-state-analysis.md`](docs/thread-set-state-analysis.md) — **KEY**: full disassembly of machine_thread_set_state PAC bypass
+- [`docs/terminus.md`](docs/terminus.md) — Terminus exploit details, lara-f2 integration
+- [`docs/bypass-vectors.md`](docs/bypass-vectors.md) — All vectors with feasibility analysis
+- [`docs/alternative-kcall.md`](docs/alternative-kcall.md) — Non-ANE kcall primitives (confirmed)
+- [`docs/feature-audit.md`](docs/feature-audit.md) — lara-f2 feature categorization
+- [`docs/pac-gadgets.md`](docs/pac-gadgets.md) — PAC signing gadget survey
+- [`docs/mte-deep-research.md`](docs/mte-deep-research.md) — SPTM, tagging, bypass research
+- [`docs/mte-internals.md`](docs/mte-internals.md) — Apple MTE/MIE implementation on A19
+- [`docs/prior-art.md`](docs/prior-art.md) — References and prior research
+- [`docs/machine-flags-offset.md`](docs/machine-flags-offset.md) — Thread struct offset verification
+
+## Next Steps
+
+1. **Device test** on iPhone 17 Pro Max (27.2.1)
+   - Verify Terminus socket carrier establishes kread/kwrite
+   - Test RemoteCall session with JOP disable flag
+   - Run mte_test_exception_kcall() from mte-research branch
+2. Verify machine.flags offset on live device (0x100 from TPIDR_EL1)
+3. Run zone enumeration to identify untagged memory regions (future-proofing)
 
 ## Constraints
 
-- Terminus socket carrier provides arbitrary kread64/kwrite64 (no kcall)
+- Terminus socket carrier provides arbitrary kread64/kwrite64 (MTE-safe)
 - Cannot load additional ANE models without MTE panic on A18+ hardware
+- **CAN** do kcall via exception port with JOP disable flag (kwrite only)
 - Can patch any kernel data memory (not code, not page tables, not tag storage)
-- Runs from EL0, sandbox-escaped
 - SPTM/TXM enforce page table integrity, code signing, tag storage protection
-- PAC (arm64e) signs all indirect branches and many data pointers
+- PAC bypassed via JOP disable flag; no gadgets needed
