@@ -116,6 +116,7 @@ See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier s
 - [`docs/privilege-escalation-plan.md`](docs/privilege-escalation-plan.md) — Full escalation chain: sandbox escape → root → persistence
 - [`docs/mie-internals.md`](docs/mie-internals.md) — Apple MIE architecture: EMTE, TCE, zone IDs, CVE-2026-28952 analysis
 - [`docs/zone-id-mapping.md`](docs/zone-id-mapping.md) — Complete RO zone ID mapping from kernelcache disassembly
+- [`docs/research-session-dec28.md`](docs/research-session-dec28.md) — Session summary: CVE-2026-28952, zone IDs, EMTE, 21K function map
 
 ## aned Panic Fix
 
