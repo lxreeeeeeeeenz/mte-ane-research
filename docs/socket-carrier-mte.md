@@ -45,11 +45,21 @@ When the kernel dereferences it:
 - The upper 4 bits (59:56) are the memory tag in the pointer
 - The target memory has its own allocation tag
 
-**If target address is tagged**: the pointer's tag bits must match. We set the pointer
-via the OOB write, so the tag in the pointer is whatever we wrote (likely 0x0 or garbage).
-The target's allocation tag is unknown to us → **likely tag mismatch**.
+**Important nuance**: the carrier has TWO sockets:
+- `control_socket`: its `inp6_icmp6filt` is corrupted to point at `rw_socket`'s filter field
+- `rw_socket`: its filter field is overwritten to hold the arbitrary target address
 
-**If target address is untagged**: tag check is not performed (or tag 0 matches), works fine.
+The `set_target_kaddr()` function writes the 8-byte target address into the filter via
+`control_socket` setsockopt. This means **we control all 64 bits including the tag bits
+(59:56) of the target pointer**. We can embed ANY tag in the address we write.
+
+**If target address is tagged AND we know its tag**: embed the correct tag in bits 59:56
+of the address we write → tag matches → kread/kwrite succeeds.
+
+**If target address is tagged AND tag is unknown**: 1/16 chance per guess. EMTE synchronous
+mode → kernel panic on mismatch. Not survivable for brute force (need 16 attempts on average).
+
+**If target address is untagged**: tag 0 or any tag works (implementation-defined).
 
 ### Stage 3: JOP disable kwrite
 
@@ -67,6 +77,9 @@ Thread structures are allocated by `thread_create` → `thread_alloc` → zalloc
 3. **Are thread structures MTE-tagged?** (zone: `threads` via `zinit`)
 4. **Does EMTE tag-check on tag=0 pointers?** (may allow untagged access to tagged memory)
 5. **Does the kernel strip/ignore tags when loading pointers from heap?** (some loads may XPACI)
+6. **Can we leak allocation tags?** If the initial exploit gives us kread before the carrier
+   is established (e.g., through a separate info leak), we could read the tagged pointer
+   from the allocation and extract the tag bits to embed in our carrier address.
 
 ## Potential MTE survival paths
 
