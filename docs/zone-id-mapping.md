@@ -93,3 +93,37 @@ For root escalation:
 For the data-only sandbox escape (no zone_id needed):
 - Sandbox extensions are in writable heap, NOT in RO zones
 - kwrite directly to extension path strings
+
+## Function Sizes (from LC_FUNCTION_STARTS)
+
+21,843 total functions in kernel. Key functions with verified boundaries:
+
+### zalloc_ro region (38 functions)
+| Offset | VA | Size | Notes |
+|--------|----|----|-------|
+| kern+0x103da8 | 0xfffffe000ac97da8 | 504B | **_zalloc_ro_mut** |
+| kern+0x104050 | 0xfffffe000ac98050 | 596B | **_zalloc_ro** |
+| kern+0x1042a4 | 0xfffffe000ac982a4 | 916B | _zalloc_ro_clear? |
+| kern+0x104bac | 0xfffffe000ac98bac | 556B | _zalloc_ro_mut_atomic? |
+| kern+0x105ca8 | 0xfffffe000ac99ca8 | 1016B | Largest in region |
+
+### Credential region (49 functions)
+| Offset | VA | Size | Notes |
+|--------|----|----|-------|
+| kern+0x61eed4 | 0xfffffe000b1b2ed4 | 1188B | Calls _zalloc_ro_mut 1x (zone 0x26) |
+| kern+0x620bd0 | 0xfffffe000b1b4bd0 | 1716B | Calls _zalloc_ro_mut 1x (zone 0x26) |
+| kern+0x621b3c | 0xfffffe000b1b5b3c | 852B | Calls _zalloc_ro_mut 1x (zone 0x26) |
+| kern+0x621e90 | 0xfffffe000b1b5e90 | 2032B | **Multi-zone updater** (0x25,0x26,0x27) |
+| kern+0x622680 | 0xfffffe000b1b6680 | 2364B | Largest in region |
+| kern+0x623778 | 0xfffffe000b1b7778 | 1700B | Near end of region |
+| kern+0x623e1c | 0xfffffe000b1b7e1c | 1544B | Last function |
+
+### LINKEDIT function names (string offsets, NOT symbol addresses)
+Key kcall targets found in LINKEDIT string table:
+- `_load_trust_cache` (0x4a526dd) — trust cache injection
+- `_kauth_cred_proc_ref` (0x4a1e59d) — process credential reference
+- `_kauth_cred_issuser` (0x4a46e41) — check superuser status
+- `_kauth_cred_label_update` (0x4a46e5c) — update MAC labels on cred
+- `_kauth_proc_label_update` (0x4a46e95) — update proc MAC label
+- `_mac_label_set` (0x4a528ef) — set MAC label directly
+- `_zalloc_ro_mut_atomic` (0x4a58a42) — atomic RO zone modify
