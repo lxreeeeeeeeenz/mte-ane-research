@@ -115,6 +115,7 @@ See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier s
 - [`docs/sandbox-escape-analysis.md`](docs/sandbox-escape-analysis.md) — Sandbox escape techniques (data-only + kcall)
 - [`docs/privilege-escalation-plan.md`](docs/privilege-escalation-plan.md) — Full escalation chain: sandbox escape → root → persistence
 - [`docs/mie-internals.md`](docs/mie-internals.md) — Apple MIE architecture: EMTE, TCE, zone IDs, CVE-2026-28952 analysis
+- [`docs/zone-id-mapping.md`](docs/zone-id-mapping.md) — Complete RO zone ID mapping from kernelcache disassembly
 
 ## aned Panic Fix
 
@@ -167,10 +168,11 @@ port to find the ANE engine descriptor object, then zero the pipe_count field at
 1. **Device test** of v4 IPA (pipe count zeroing + ANE backend release) on iPhone 17 Pro Max (27.2.1)
 2. **Test RemoteCall session** with JOP disable flag after pipe count fix
 3. **Sandbox escape**: implement data-only extension path patching (Technique 1)
-4. **Credential escalation**: resolve zone_id for PROC_RO, call _zalloc_ro_mut via kcall
-5. **HWX model modification** (Approach C): shift DMA OOB write target to avoid
-   corrupting engine_obj+0xa0 entirely — eliminates the race condition
-6. **MTE zone mapping**: run mte_enumerate_zones() to determine which zones are tagged
+4. ~~**Credential escalation**: resolve zone_id for PROC_RO~~ → **DONE**: ZONE_ID_PROC_RO = 0x26 (38)
+5. **Root escalation**: call _zalloc_ro_mut(0x26, proc_ro, ucred_off, op, &kern_ucred, 8)
+   - Per-CPU affinity: kcall thread must match target element's CPU partition
+6. **HWX model modification** (Approach C): shift DMA OOB write target
+7. **MTE zone mapping**: run mte_enumerate_zones() on device
 
 ## Constraints
 
