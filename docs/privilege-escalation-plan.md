@@ -145,8 +145,23 @@ From DarkSword analysis:
 | _zalloc_ro_mut | 0xfffffe000ac97da8 | Pattern match (TPIDR+AUTDA+STZG) |
 | panic | 0xfffffe000adadf00 | Called from _zalloc_ro_mut |
 | Kernel __TEXT_EXEC | 0xfffffe000ab94000 | From segment map |
+| _zalloc_ro (alloc) | 0xfffffe000ac98050 | Pattern match (PACIBSP + zone table ref) |
+| Zone table base | 0xfffffe000b7aa540 | Referenced by _zalloc_ro prologue |
+| Zone metadata | 0xfffffe0007eb22b8 | __DATA_CONST, used by all _zalloc_ro_mut callers |
 
 All addresses are pre-slide. Add KASLR slide (gCtx.slide) for runtime VAs.
+
+## Zone IDs (from kernelcache disassembly)
+
+| Zone ID | Value | Used by |
+|---------|-------|---------|
+| ZONE_ID_PROC_RO | 0x26 (38) | _zalloc_ro_mut callers (credential/proc_ro update) |
+| Alloc zone A | 0x21 (33) | _zalloc_ro callers (new credential allocation) |
+| Alloc zone B | 0x24 (36) | _zalloc_ro callers (label/struct allocation) |
+
+Methodology: Disassembled all 8 callers of _zalloc_ro_mut (at kern+0x103da8).
+Three main callers (kern+0x61eed4, 0x620bd0, 0x621b3c) load w0=0x26 before BL.
+Five singleton callers are tail-call trampolines (BL is first insn — args set by caller).
 
 ## PAC Key Derivation (from ios26-kernel-research)
 

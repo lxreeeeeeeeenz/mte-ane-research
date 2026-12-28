@@ -114,6 +114,7 @@ See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier s
 - [`docs/kcall-targets.md`](docs/kcall-targets.md) — kcall target functions and community exploits
 - [`docs/sandbox-escape-analysis.md`](docs/sandbox-escape-analysis.md) — Sandbox escape techniques (data-only + kcall)
 - [`docs/privilege-escalation-plan.md`](docs/privilege-escalation-plan.md) — Full escalation chain: sandbox escape → root → persistence
+- [`docs/mie-internals.md`](docs/mie-internals.md) — Apple MIE architecture: EMTE, TCE, zone IDs, CVE-2026-28952 analysis
 
 ## aned Panic Fix
 
@@ -156,6 +157,10 @@ port to find the ANE engine descriptor object, then zero the pipe_count field at
   Data-only sandbox escape via extension path patching (proc→ucred→cr_label→sandbox)
 - [Dopamine PR #1101](https://github.com/opa334/Dopamine/pull/1101):
   Credential race on kauth_cred_alloc stack model — rejected, "not a true PPL bypass"
+- [TikTag (compsec-snu)](https://github.com/compsec-snu/tiktag):
+  Speculative MTE tag oracle — 99% hit rate on Cortex-X3, NOT demonstrated on Apple silicon
+- [ios26-kernel-research](https://github.com/HiItsMe2117/ios26-kernel-research):
+  PAC key derivation from rop_pid (thread+0x1C0) and jop_pid (thread+0x1C8)
 
 ## Next Steps
 

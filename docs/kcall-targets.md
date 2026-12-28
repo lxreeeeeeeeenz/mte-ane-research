@@ -42,7 +42,17 @@ x4 = pointer to new value
 x5 = size of write (8 for a pointer)
 ```
 
-**Risk**: High — wrong zone_id or offset triggers panic. Must know exact zone_id for PROC_RO.
+**Zone IDs found by disassembling callers**:
+- ZONE_ID_PROC_RO = 0x26 (38) — all 3 main callers use this
+- Callers at kern+0x61eed4, 0x620bd0, 0x621b3c
+- Allocator _zalloc_ro at kern+0x104050 uses zone_id 0x21(33) and 0x24(36)
+- Zone table base referenced by _zalloc_ro: 0xfffffe000b7aa540
+
+**CVE-2026-28952 fix present**: Post-patch per-CPU bounds check via TPIDR_EL1+0x1c0.
+Per-CPU sub-zones partition the RO zone. The kcall target element MUST be in
+the calling CPU's sub-zone partition, or the bounds check panics.
+
+**Risk**: Medium — zone_id known, but per-CPU affinity must be correct.
 
 ## 2. PAC Validator (CONFIRMED)
 
@@ -93,7 +103,9 @@ Found via string table cross-reference (stripped, no VA mapping available):
 4. kcall: _zalloc_ro_mut(ZONE_ID_PROC_RO, our_proc_ro, ucred_offset, ZRO_ATOMIC, &kernel_ucred, 8)
 5. Now our process has kernel credentials → uid 0
 
-**Blocker**: need ZONE_ID_PROC_RO value. Can enumerate via kread on zone metadata.
+**ZONE_ID_PROC_RO = 0x26 (38)** — confirmed from kernelcache disassembly.
+**_zalloc_ro_mut VA**: 0xfffffe000ac97da8 (pre-slide).
+**Per-CPU affinity**: kcall thread must run on same CPU that owns the target element.
 
 ### Option B: Credential borrow (data-only)
 1. Find a privileged daemon's proc (e.g. launchd, pid 1)
@@ -129,6 +141,8 @@ Applicable patterns from the W0lfSword exploit toolkit:
 | ercihan/a19_mie | TOCTOU tag gen race | 5 papers, all negative | Dead end |
 | Terminus-16Pro27.2 | ANE carrier planes | A19 validated, 50k reads | Carrier reference |
 | Szymon120000/0x1Break | IOSurface race | No KRW achieved | Alternative path |
+| compsec-snu/tiktag | Speculative tag oracle | Cortex-X3 only | Apple silicon TBD |
+| HiItsMe2117/ios26-kernel | PAC key derivation | N/A | B-key from rop_pid |
 | kaffeindecaf/W0lfSword | DarkSword (CVE-2025-43520) | A19 unsupported | API patterns |
 
 ## 8. DarkSword Sandbox Escape Techniques (CVE-2025-43520)
