@@ -61,8 +61,8 @@ MTE instruction count:
 | IRG | 26 | Insert Random Tag |
 | GMI | 1 | Tag Mask Insert |
 
-PAC signing gadgets: 3062 PACIA (all SPTM x16/x17 pairs), 1 PACDA, 0 PACIZA.
-No exploitable PAC oracles — JOP disable makes this irrelevant.
+PAC signing gadgets: 397 sign+RET gadgets (151 PACIB, 36 PACDB, 8 PACIA, 1 PACIZA).
+All on x16/x17 scratch pairs. Useful as backup if JOP disable is ever hardened.
 
 ## Feasibility Matrix
 
@@ -76,7 +76,7 @@ No exploitable PAC oracles — JOP disable makes this irrelevant.
 | Page table MTE bits | No | SPTM sole authority |
 | Tag storage write | No | SPTM domain ownership |
 | TikTag speculative leak | No | TCE + doesn't fix DMA tag update |
-| PAC gadgets | No useful ones | 0 PACIZA, all PACIA are SPTM-internal |
+| PAC gadgets | Backup only | 397 sign+RET gadgets on x16/x17 (1 PACIZA) |
 
 ## Feature Audit
 
@@ -86,7 +86,9 @@ No exploitable PAC oracles — JOP disable makes this irrelevant.
 | kwrite-only (direct memory) | ~40 functions | socket carrier kread/kwrite |
 | UI-only (no kernel calls) | ~17 files | userspace only |
 
-All features work on MTE hardware: kwrite-only via socket carrier, kcall via JOP-disable exception port path.
+All features work on MTE hardware IF the socket carrier survives MIE tag checks.
+kwrite-only features via socket carrier, kcall features via JOP-disable exception port path.
+See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier survival analysis.
 
 ## Structure
 
@@ -100,6 +102,8 @@ All features work on MTE hardware: kwrite-only via socket carrier, kcall via JOP
 - [`docs/mte-internals.md`](docs/mte-internals.md) — Apple MTE/MIE implementation on A19
 - [`docs/prior-art.md`](docs/prior-art.md) — References and prior research
 - [`docs/machine-flags-offset.md`](docs/machine-flags-offset.md) — Thread struct offset verification
+- [`docs/mte-research-survey.md`](docs/mte-research-survey.md) — TikTag, Calif MIE bypass, EMTE architecture
+- [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) — Socket carrier MTE threat analysis
 
 ## Next Steps
 
@@ -107,8 +111,9 @@ All features work on MTE hardware: kwrite-only via socket carrier, kcall via JOP
    - Verify Terminus socket carrier establishes kread/kwrite
    - Test RemoteCall session with JOP disable flag
    - Run mte_test_exception_kcall() from mte-research branch
-2. Verify machine.flags offset on live device (0x100 from TPIDR_EL1)
-3. Run zone enumeration to identify untagged memory regions (future-proofing)
+2. **MTE zone mapping**: run mte_enumerate_zones() to determine which zones are tagged
+3. **Socket carrier survival**: verify carrier kwrite works on MTE-tagged allocations
+4. **Tag learning**: if zones are tagged, determine if tags can be learned via info leak
 
 ## Constraints
 
