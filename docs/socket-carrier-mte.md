@@ -92,18 +92,50 @@ MTE tags are 4 bits → 16 possible values. If the fault is recoverable (e.g., t
 kernel doesn't panic on a single tag mismatch), try all 16 tags. EMTE's synchronous
 mode + Apple's crash handling likely makes this impractical (process killed on first miss).
 
+## Kernelcache zone analysis
+
+Searched iOS 27.2.1 kernelcache for zone-level MTE configuration:
+
+**Zone creation flags (ZC_)**: OBJ_CACHE, NOCACHING, PERCPU, NOGC, DESTRUCTIBLE,
+READONLY, VM, DATA. **No MTE-specific zone flag exists.** This means MTE tagging is
+NOT per-zone — it's controlled at a lower level.
+
+**MTE kernel subsystem (mte.c)**:
+- `mte_tag_storage_count` / `mte_tag_storage_discarded` — tag storage resource management
+- `VM_mte_fill` / `M_mte_fill` — page-level MTE fill operations
+- `compressor_pager_for_mte` — tags preserved across page compression/decompression
+
+**Key zone names**:
+- `inpcb` — networking socket control block (zone-allocated via zinit)
+- `threads` / `threads_ro` — thread structures, with a read-only variant
+- `kalloc.type.var` — variable-size type-segregated allocations
+
+**Interpretation**: MTE tagging appears to be **page-level, not zone-level**. The SPTM
+manages tag storage for all kernel pages, with the allocator assigning per-allocation
+tags at malloc time. This strongly suggests ALL zone allocations are tagged, including
+inpcb and thread structures.
+
+The absence of a "disable MTE" zone flag means there's no opt-out path for specific zones.
+If this interpretation is correct, the socket carrier's arbitrary kwrite will fault on
+every access to tagged memory — the corrupted `inp_icmp6filt` pointer has an unknown
+tag in its upper bits.
+
 ## Conclusion
 
-The socket carrier's MTE survival depends entirely on zone tagging policy, which we
-cannot determine without device testing. The most likely scenario:
+The socket carrier's MTE survival depends on:
+1. Whether ALL kernel heap pages are MTE-tagged (likely yes, based on kernel analysis)
+2. Whether the setsockopt/getsockopt path strips or preserves pointer tags (needs disassembly)
+3. Whether the initial ANE OOB write targets a tagged or untagged allocation
 
-- **IOKit/ANE allocations**: probably untagged (IOKit has its own allocator path)
-- **inpcb structures**: might be tagged (networking zone, security-relevant)
-- **Thread structures**: might be tagged (critical kernel objects)
+**Most likely outcome**: The Terminus socket carrier **breaks on MTE hardware**. The
+kwrite uses a corrupted pointer whose tag doesn't match the target allocation's tag.
+This means:
+- The initial exploit (ANE OOB → socket corruption) may survive if ANE uses IOMalloc
+- But ongoing kread/kwrite through the carrier will fail on tagged zones
+- The JOP disable kwrite to thread+0x100 will fail if thread zones are tagged
 
-If inpcb and threads are tagged, the socket carrier's kwrite to machine.flags will fail.
-In that case, an alternative corruption path targeting untagged objects would be needed.
+**Alternative needed**: Either find an untagged memory region for the carrier to operate
+through, or use the Calif-style authorized-writer approach to avoid MTE entirely.
 
-**Device test priority**: run `mte_enumerate_zones()` on iPhone 17 Pro Max to map
-which zones are tagged. This determines if the entire Terminus exploit chain is viable
-on MTE hardware, or if a new primitive is needed.
+**Device test priority**: run `mte_enumerate_zones()` on iPhone 17 Pro Max to confirm
+zone tagging status. If all zones are tagged, the socket carrier needs redesign.
