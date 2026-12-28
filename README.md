@@ -1,12 +1,12 @@
-# MTE Bypass Research: ANE DMA on A19/A19 Pro (T8150)
+# MTE Bypass Research: Terminus on A19/A19 Pro (T8150)
 
-Research into Memory Tagging Extension bypass vectors for Apple Neural Engine DMA-based kernel exploits on A19 and A19 Pro silicon (iPhone 17 Pro Max / iPhone 18 Pro / iPhone 18 Pro Max), iOS 27.x.
+Research into Memory Tagging Extension bypass vectors for [Terminus](https://github.com/Revealer-team/Terminus)-based kernel exploits on A19 and A19 Pro silicon (iPhone 17 Pro Max / iPhone 18 Pro / iPhone 18 Pro Max), iOS 27.0-27.2.1.
 
 ## Problem
 
-ANE DMA writes bypass the CPU's MTE tag update mechanism. When the kernel or `aned` later accesses DMA-modified memory through normal loads/stores, the hardware detects the tag mismatch and triggers a synchronous tag check fault (`ESR 0x96000011`), causing an unrecoverable kernel panic.
+Terminus provides kernel R/W via an ANE HWX parser OOB write (plane ID > 3 in PlanarMap property 0x581). The initial ANE DMA write establishes a socket carrier — ICMPv6 getsockopt/setsockopt-based KRW that is fully MTE-safe.
 
-Initial kread/kwrite via single DMA model loads works (memory targets are carefully chosen). RemoteCall (which loads additional ANE models for kcall) panics the device because the additional model loads corrupt MTE tags on memory that `aned` subsequently touches.
+The problem is **kcall** (arbitrary kernel function calls), not KRW. RemoteCall loads additional ANE models to set up exception-port-based kcall. Each additional model load triggers DMA writes that bypass the CPU's MTE tag update mechanism. When `aned` subsequently accesses DMA-modified memory, the hardware detects tag mismatch and triggers a synchronous tag check fault (`ESR 0x96000011`), causing an unrecoverable kernel panic.
 
 ## Panic Signature
 
@@ -57,16 +57,17 @@ Notable segments: `__DATA_SPTM` present at fileoff `0x1460000` (304KB), confirmi
 
 ## Recommended Priority
 
-1. **Data-only exploitation** -- Audit which lara-f2 features truly require kcall vs. which decompose into kread/kwrite. VFS-only Font Overwrite proves this works for some features.
+1. **Data-only exploitation** -- Audit which lara-f2 features truly require kcall vs. which decompose into kread/kwrite over the Terminus socket carrier. VFS-only Font Overwrite proves this works for some features.
 
-2. **Untagged memory targeting** -- Identify kernel memory zones without MTE enforcement on iOS 27.2.1. If ANE DMA targets can be redirected to untagged memory, the fundamental problem disappears.
+2. **Untagged memory targeting** -- Identify kernel memory zones without MTE enforcement on iOS 27.2.1. If additional ANE DMA targets can be redirected to untagged memory, RemoteCall's model loads survive.
 
-3. **Thread state kcall via exception ports** -- If `machine_thread_set_state` on iOS 27.2.1 re-signs arbitrary PC values provided through exception replies, this gives full kcall without additional ANE model loads. Needs kernelcache disassembly to verify.
+3. **Thread state kcall via exception ports** -- If `machine_thread_set_state` on iOS 27.2.1 re-signs arbitrary PC values provided through exception replies, this gives full kcall using only the socket carrier (no additional ANE loads). Needs kernelcache disassembly to verify.
 
 4. **PAC bypass search** -- DarkSword used CVE-2026-20700 (writable dyld structures). Check if similar vectors exist on 27.2.1.
 
 ## Structure
 
+- [`docs/terminus.md`](docs/terminus.md) -- Terminus exploit details, lara-f2 integration, MTE interaction
 - [`docs/mte-internals.md`](docs/mte-internals.md) -- Apple MTE/MIE implementation on A19
 - [`docs/bypass-vectors.md`](docs/bypass-vectors.md) -- Each vector with feasibility, risk, sketch, blockers
 - [`docs/prior-art.md`](docs/prior-art.md) -- References and prior research
@@ -74,8 +75,8 @@ Notable segments: `__DATA_SPTM` present at fileoff `0x1460000` (304KB), confirmi
 
 ## Constraints
 
-- Arbitrary kread64/kwrite64 available (no kcall)
-- Cannot load additional ANE models without MTE panic
+- Terminus socket carrier provides arbitrary kread64/kwrite64 (no kcall)
+- Cannot load additional ANE models without MTE panic on A18+ hardware
 - Can patch any kernel data memory (not code, not page tables, not tag storage)
 - Runs from EL0, sandbox-escaped
 - SPTM/TXM enforce page table integrity, code signing, tag storage protection

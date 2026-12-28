@@ -2,8 +2,8 @@
 
 ## Constraints
 
-- **Have**: arbitrary kread64/kwrite64 via F2 ANE DMA exploit (socket carrier phase)
-- **Don't have**: kcall, code injection, additional ANE model loads (triggers MTE panic)
+- **Have**: arbitrary kread64/kwrite64 via Terminus socket carrier (ICMPv6 getsockopt/setsockopt)
+- **Don't have**: kcall, code injection, additional ANE model loads (triggers MTE panic on A18+)
 - **Target**: iOS 27.2.1 / A19 Pro (iPhone18,2) / T8150 / SPTM+TXM / PAC (arm64e)
 
 ---
