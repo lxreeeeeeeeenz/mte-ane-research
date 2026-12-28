@@ -2,54 +2,66 @@
 
 ## Summary
 
-No exploitable PAC signing gadgets found in the kernel's `__TEXT_EXEC`.
-The JOP disable flag (machine.flags bit 0) makes this a non-issue for kcall.
+397 PAC sign+RET gadgets found in kernel TEXT_EXEC. All operate on x16/x17.
+No x0-targeting gadgets. The JOP disable flag makes these unnecessary for kcall,
+but they're documented as a fallback if JOP disable is ever hardened.
 
 ## Scan Results
 
-Searched kernel `__TEXT_EXEC` (VA 0xfffffe000ab94000, size 0x904000):
+Searched all 23,287 PAC-family instructions in kernel `__TEXT_EXEC`
+(VA 0xfffffe000ab94000, size 0x904000).
 
-| Instruction | Count | Registers | Notes |
-|------------|-------|-----------|-------|
-| PACIA      | 3062  | x17,x16 or x16,x17 | SPTM pmap signing — not general purpose |
-| PACDA      | 1     | x17,x16 at 0xad9b80c | Isolated, in a branch sled |
-| PACIZA     | 0     | — | No zero-context signing gadgets |
-| PACIZB     | 0     | — | — |
-| PACIB      | 0     | — | — |
-| PACDB      | 0     | — | — |
+### Sign + RET gadgets (PAC insn within 12 bytes of plain RET)
+
+| Pattern | Count | Key | Usage |
+|---------|-------|-----|-------|
+| PACIB x16,x17 | 151 | B/insn | Branch target signing |
+| PACDB x16,x17 | 36 | B/data | Data pointer signing |
+| PACIA x16,x17 | 8 | A/insn | Function pointer signing |
+| PACIB x17,x16 | 4 | B/insn | Reversed operands |
+| PACDA x16,x17 | 1 | A/data | Data pointer signing |
+| PACIZA x16 | 1 | A/insn | Zero-context (simplest) |
+
+### Total instruction counts
+
+| Family | Count |
+|--------|-------|
+| PACDB | ~14,814 |
+| PACIB | ~3,061 |
+| PACIA | ~502 |
+| PACDA | ~1,937 |
+| AUTDA | ~789 |
+| XPACI | 163 |
+| XPACD | 26 |
+
+## Notable gadgets
+
+**PACIZA x16 → RET** (1 instance): Signs x16 with key A, zero discriminator.
+Simplest possible gadget — only need to control x16 via exception state.
+
+**PACIA x16,x17 → RET** at 0xfffffe000add5648 (+7 more):
+Could forge key-A instruction pointer signatures. Need x16 (target) and
+x17 (discriminator) controlled.
+
+**PACIB x16,x17 → RET** (151 instances): Most abundant. These sign branch
+targets with key B, which is what the kernel uses for indirect branches.
 
 ## Analysis
 
-### PACIA x17/x16 (3062 occurrences)
+All gadgets operate on x16/x17 — the arm64e PAC scratch register pair.
+On iOS 27.2.1, Apple has largely eliminated zero-context signing (only 1 PACIZA).
+The 151 PACIB gadgets are part of SPTM pmap helpers but could theoretically be
+reached if register contents are set up via exception state control.
 
-All in SPTM pmap-related code. Standard pattern for signing pointers in
-protected page tables. These operate on x16/x17 scratch registers with
-specific discriminators derived from the calling context. Not useful as
-a general signing oracle because:
+## Relevance to MTE kcall
 
-1. Only sign x16/x17 (scratch regs), not arbitrary values
-2. Discriminator in the other register is set by the caller's specific path
-3. All are in SPTM helper functions with strict preconditions
+**Not needed for current approach**: JOP disable (bit 0 of machine.flags at
+thread+0x100) bypasses ALL PAC validation in the exception reply path.
+See [thread-set-state-analysis.md](thread-set-state-analysis.md).
 
-### PACDA x17, x16 (1 occurrence)
-
-At VA 0xfffffe000ad9b80c, embedded in what appears to be a branch
-dispatch sled (surrounded by unconditional branch instructions).
-Not useful — same x16/x17 constraint, isolated context.
-
-### Zero-context (PACIZA/PACIZB)
-
-None found. Apple has eliminated all zero-context signing from the kernel,
-which would have been the most useful oracle (sign any value with key A, no
-discriminator needed).
-
-## Conclusion
-
-The kernel on iOS 27.2.1 has no easily exploitable PAC signing gadgets.
-All signing instructions use the x16/x17 pair with caller-controlled
-discriminators in the SPTM pmap layer.
-
-**This is irrelevant for our kcall approach**: the JOP disable flag
-(confirmed in [thread-set-state-analysis.md](thread-set-state-analysis.md))
-bypasses PAC entirely for exception port kcall. PAC gadgets would only be
-needed if that bypass were hardened in a future iOS version.
+These gadgets serve as a **backup plan** if Apple hardens JOP disable in a
+future iOS version. In that scenario:
+1. Use exception state to load x16 (target addr) and x17 (discriminator)
+2. Set PC to a PACIB x16,x17 → RET gadget
+3. Read signed value from x16 after the call completes
+4. Use the signed pointer in a subsequent kcall
