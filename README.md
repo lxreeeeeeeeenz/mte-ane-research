@@ -113,6 +113,7 @@ See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier s
 - [`docs/exception-return-architecture.md`](docs/exception-return-architecture.md) — Exception return architecture
 - [`docs/kcall-targets.md`](docs/kcall-targets.md) — kcall target functions and community exploits
 - [`docs/sandbox-escape-analysis.md`](docs/sandbox-escape-analysis.md) — Sandbox escape techniques (data-only + kcall)
+- [`docs/privilege-escalation-plan.md`](docs/privilege-escalation-plan.md) — Full escalation chain: sandbox escape → root → persistence
 
 ## aned Panic Fix
 
