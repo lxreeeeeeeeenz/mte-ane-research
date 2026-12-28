@@ -108,7 +108,8 @@ If ANY of these yield a PAC signing oracle, approach #1 (thread state + exceptio
 |--------|--------|-------|
 | CVE-2025-31201 (RPAC) | Patched iOS 18.4.1 | Check if A19/27.2.1 variant exists |
 | CVE-2026-20700 (DarkSword dyld) | Unknown on 27.2.1 | Writable dyld stack structures |
-| `pacia`/`pacda` gadgets in kernel | Needs kernelcache search | Any function that signs caller-controlled input |
+| `pacia`/`pacda` gadgets in kernel | **SEARCHED** | 397 sign+RET gadgets found (all x16/x17). See [pac-gadgets.md](pac-gadgets.md) |
+| CVE-2026-28952 (Calif MIE bypass) | Patched macOS 26.5 | `_zalloc_ro_mut` integer overflow, authorized-writer class — may apply to iOS |
 | APRR/PPL vs SPTM gaps | Unknown | SPTM transition may have left gaps |
 | Kernel pointer oracle | Needs investigation | Read PAC-signed pointer, infer signing context |
 
@@ -127,8 +128,10 @@ If ANY of these yield a PAC signing oracle, approach #1 (thread state + exceptio
 
 ## Recommended Priority
 
-1. ~~**Disassemble `machine_thread_set_state`**~~ **DONE** — JOP disable bypasses PAC, see [thread-set-state-analysis.md](thread-set-state-analysis.md)
-2. **Device test**: Build lara-f2 with Terminus backend, run RemoteCall on iPhone 17 Pro Max
-3. **Verify offsets**: machine_flags at thread+0x100, TRO swap addresses on 27.2.1
-4. **Feature audit**: Categorize lara-f2 features by kcall vs kwrite-only requirements
-5. **Fallback: PAC signing gadgets** — not needed if JOP disable works, but enumerate as backup
+1. ~~**Disassemble `machine_thread_set_state`**~~ **DONE** — JOP disable bypasses PAC
+2. ~~**Feature audit**~~ **DONE** — ~45 kcall, ~40 kwrite-only, ~17 UI-only. See [feature-audit.md](feature-audit.md)
+3. ~~**PAC signing gadgets**~~ **DONE** — 397 gadgets found as backup. See [pac-gadgets.md](pac-gadgets.md)
+4. ~~**Verify offsets**~~ **DONE** — machine_flags +0x100 matches. See [machine-flags-offset.md](machine-flags-offset.md)
+5. **Device test**: Build lara-f2, run RemoteCall on iPhone 17 Pro Max with MTE
+6. **MIE impact**: Verify socket carrier kwrite survives MIE tag checks on device
+7. **Zone mapping**: Run mte_enumerate_zones() to identify untagged allocations
