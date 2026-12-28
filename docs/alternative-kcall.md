@@ -26,15 +26,18 @@ Used by Predator spyware (Jamf) and DarkSword (Shindan).
 8. return hits trap_addr -> another exception -> read x0 for return value
 ```
 
-**PAC problem**: Saved PC/LR are PAC-signed. Setting unsigned values causes rejection or panic.
+**PAC bypass**: `machine_thread_set_state` checks `thread->machine.flags` bit 0 (JOP disable).
+When set, all PAC validation is skipped — the kernel copies unsigned PC/LR directly into
+saved_state and sets `__flags = NO_PTRAUTH`. See [thread-set-state-analysis.md](thread-set-state-analysis.md).
 
-**Critical question**: Does `machine_thread_set_state` on iOS 27.2.1 re-sign the PC/LR you provide in the exception reply? If yes, PAC is bypassed through the kernel's own signing path. DarkSword and Predator both used this on their target versions.
+**lara-f2 integration**: `rc_term_disable_user_jop_save()` already uses this — sets bit 0
+of machine.flags via kwrite, then exception replies send `nativestrip(fn)` as PC.
 
-**Next step**: Disassemble `machine_thread_set_state` from the 27.2.1 kernelcache.
+**SPTM**: Does NOT protect thread state structures (XNU_DEFAULT pages). The state copier
+uses SPTM write helpers that manage MTE tags correctly.
 
-**SPTM**: Does NOT protect thread state structures (they live in normal kernel heap, XNU_DEFAULT pages). Thread state CAN be read/written via kread/kwrite.
-
-**Feasibility**: MEDIUM -- depends entirely on the `thread_set_state` re-signing question.
+**Feasibility**: HIGH — CONFIRMED via kernelcache disassembly of iOS 27.2.1 (24B156).
+Only requires kread/kwrite (Terminus socket carrier). No ANE model loads needed.
 
 ---
 
@@ -115,7 +118,7 @@ If ANY of these yield a PAC signing oracle, approach #1 (thread state + exceptio
 
 | Approach | Feasibility | PAC Required? | SPTM Blocked? |
 |----------|-------------|---------------|---------------|
-| Thread state + exception port | MEDIUM | Yes (unless kernel re-signs) | No |
+| Thread state + exception port | **HIGH (CONFIRMED)** | Bypassed (JOP disable flag) | No |
 | JOP/ROP chains | NO | Yes (every gadget) | Partial |
 | IOKit vtable overwrite | NO | Yes (double PAC) | Yes |
 | Fake task port | NO | Yes | Yes |
@@ -124,7 +127,8 @@ If ANY of these yield a PAC signing oracle, approach #1 (thread state + exceptio
 
 ## Recommended Priority
 
-1. **Disassemble `machine_thread_set_state`** from iOS 27.2.1 kernelcache -- if it re-signs PC, that's the kcall
-2. **Search for PAC bypass** on iOS 27.x (DarkSword CVE-2026-20700, RPAC variants)
-3. **Maximize data-only operations** -- decompose RemoteCall targets into kread/kwrite equivalents
-4. **Enumerate PAC signing gadgets** in kernelcache -- any `pacia`/`pacda` on caller-controlled registers
+1. ~~**Disassemble `machine_thread_set_state`**~~ **DONE** — JOP disable bypasses PAC, see [thread-set-state-analysis.md](thread-set-state-analysis.md)
+2. **Device test**: Build lara-f2 with Terminus backend, run RemoteCall on iPhone 17 Pro Max
+3. **Verify offsets**: machine_flags at thread+0x100, TRO swap addresses on 27.2.1
+4. **Feature audit**: Categorize lara-f2 features by kcall vs kwrite-only requirements
+5. **Fallback: PAC signing gadgets** — not needed if JOP disable works, but enumerate as backup
