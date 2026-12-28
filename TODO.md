@@ -50,13 +50,35 @@
 - [x] Check SCTLRMASK_EL1 state on A19
   - TCF bits highly likely locked by SPTM (GL2 sole authority)
 
-## Repo updates
+## Completed research docs
 
 - [x] Add docs/terminus.md
 - [x] Correct attribution across docs
 - [x] Push kernelcache disassembly findings (docs/thread-set-state-analysis.md)
 - [x] Update alternative-kcall.md with confirmed thread_set_state analysis
 - [x] Add docs/mte-deep-research.md with SPTM/tagging/bypass findings
-- [ ] Update bypass-vectors.md with zone scan results (needs device)
 - [x] Add docs/mte-research-survey.md — TikTag, Calif MIE bypass, EMTE architecture
 - [x] Add docs/feature-audit.md — full lara-f2 feature categorization
+- [x] Add docs/socket-carrier-mte-safety.md — carrier is MTE-safe via preserve_ptr + PTOV
+- [x] Add docs/tco-analysis.md — 291 TCO disable in kernel, 0 in ANE, CPSR mask blocks TCO
+- [x] Add docs/sptm-dispatch-table.md — 34 SPTM APIs, GXF dispatch, no SMC/HVC
+- [x] Add docs/exception-return-architecture.md — single ERET in entire kernelcache
+- [x] Add docs/escalation-targets.md — post-exploit targets: AMFI, proc_ro, sandbox, ports
+- [x] Update bypass-vectors.md with vectors 8 (TCO gadget) and 9 (ANE retention)
+- [ ] Update bypass-vectors.md with zone scan results (needs device)
+
+## Key architectural findings
+
+- **Single ERET**: Entire 75MB kernelcache has exactly 1 ERET instruction.
+  All exception returns go through SPTM (GL2). SPTM controls PSTATE restoration.
+- **No SMC/HVC**: SPTM uses Apple GXF, not standard ARM exception-based dispatch.
+- **MTE Tag Storage**: Pages have state machine (ACTIVE/INACTIVE/DISABLED/PINNED).
+  `sptm_retype` gates all type transitions. Kernel cannot retype without SPTM.
+- **FEAT_MTE4**: A19 Pro supports MTE revision 4 with async, store-only,
+  canonical tags, and no-address-tags modes.
+- **VM_WIMG_MTE**: Cache attribute type for MTE-tagged memory regions.
+  `pmap_sptm_update_cache_attr_ops_collect` is the SPTM bridge for changes.
+- **DART/SPTM**: Gen3 DART managed entirely by SPTM (18 sptm_gen3dart_* APIs).
+  Kernel cannot directly manipulate DART mappings.
+- **AMFI trust cache**: `_load_trust_cache` / `_unload_trust_cache` are
+  internal functions — potential kcall target for unsigned code trust.
