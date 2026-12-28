@@ -26,7 +26,7 @@ No additional ANE model loads needed. No SPTM bypass needed. No MTE bypass neede
 
 ## Problem (solved)
 
-Terminus provides kernel R/W via an ANE HWX parser OOB write (plane ID > 3 in PlanarMap property 0x581). The initial ANE DMA write establishes a socket carrier — ICMPv6 getsockopt/setsockopt-based KRW that is fully MTE-safe.
+Terminus provides kernel R/W via an ANE HWX parser OOB write (plane ID > 3 in PlanarMap property 0x581). The initial ANE DMA write establishes a socket carrier — PTOV-mapped socketpair with fake mbuf for KRW that is fully MTE-safe (physical aperture bypasses tag checks).
 
 The problem was **kcall** (arbitrary kernel function calls). RemoteCall's original path loaded additional ANE models for exception-port kcall setup. Each model load triggers DMA writes that bypass the CPU's MTE tag update mechanism, causing tag check fault panics on A18+/A19.
 
@@ -104,22 +104,54 @@ See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier s
 - [`docs/machine-flags-offset.md`](docs/machine-flags-offset.md) — Thread struct offset verification
 - [`docs/mte-research-survey.md`](docs/mte-research-survey.md) — TikTag, Calif MIE bypass, EMTE architecture
 - [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) — Socket carrier MTE threat analysis
+- [`docs/socket-carrier-mte-safety.md`](docs/socket-carrier-mte-safety.md) — Socket carrier MTE safety (confirmed safe)
+- [`docs/dma-corruption-analysis.md`](docs/dma-corruption-analysis.md) — ANE DMA corruption pattern deep analysis
+- [`docs/aned-panic-fix.md`](docs/aned-panic-fix.md) — aned panic fix: pipe count zeroing approach
+- [`docs/tco-analysis.md`](docs/tco-analysis.md) — PSTATE.TCO analysis
+
+## aned Panic Fix
+
+The initial DMA OOB write corrupts a pointer at engine_obj+0xa0, causing aned's
+workloop to crash on MTE tag mismatch. Three approaches failed before finding the fix:
+
+| Approach | Why it failed |
+|----------|---------------|
+| SIGSTOP | Sandbox blocks kill() |
+| P_WEXIT | aned already in-kernel |
+| ANE teardown | Doesn't fix corrupted memory |
+
+**Working fix**: After proc context is established, resolve the IOKit connection
+port to find the ANE engine descriptor object, then zero the pipe_count field at
++0x1fec. This makes the kext's workloop handler skip the entire crash block via
+`cbz w9, ...` at kext+0x7fae4. See [`docs/aned-panic-fix.md`](docs/aned-panic-fix.md).
+
+## Community Research
+
+- [kaffeindecaf/Apple-MTE-Research](https://github.com/kaffeindecaf/Apple-MTE-Research):
+  "no published bypass corrupts tagged memory on A19" — surviving chains use data-only
+  logic flaws or trusted-writer abuse (CVE-2026-28952, `_zalloc_ro_mut` overflow)
+- [ironPeak MIE analysis](https://ironpeak.be/blog/bypassing-apple-mie/):
+  `_zalloc_ro_mut` integer overflow (CVE-2026-28952) — the authorized writer's bounds
+  check wraps, allowing spill into neighboring ucred slots
+- [Jamf MTE research](https://www.jamf.com/blog/arm-mte-apple-mie-memory-safety-ios-kernel-vulnerability-research/):
+  MIE on iPhone 17 catches UAF as tag check faults (1/16 collision per attempt)
+- Upstream lara-f2 issues #140, #41, #20: same ANE kext+0x7fc74 crash on A19/A20 Pro
 
 ## Next Steps
 
-1. **Device test** on iPhone 17 Pro Max (27.2.1)
-   - Verify Terminus socket carrier establishes kread/kwrite
-   - Test RemoteCall session with JOP disable flag
-   - Run mte_test_exception_kcall() from mte-research branch
-2. **MTE zone mapping**: run mte_enumerate_zones() to determine which zones are tagged
-3. **Socket carrier survival**: verify carrier kwrite works on MTE-tagged allocations
-4. **Tag learning**: if zones are tagged, determine if tags can be learned via info leak
+1. **Device test** of pipe count zeroing fix on iPhone 17 Pro Max (27.2.1)
+2. **Test RemoteCall session** with JOP disable flag after pipe count fix
+3. **HWX model modification** (Approach C): shift DMA OOB write target to avoid
+   corrupting engine_obj+0xa0 entirely — eliminates the race condition
+4. **MTE zone mapping**: run mte_enumerate_zones() to determine which zones are tagged
+5. **Tag learning**: if zones are tagged, determine if tags can be learned via info leak
 
 ## Constraints
 
-- Terminus socket carrier provides arbitrary kread64/kwrite64 (MTE-safe)
+- Terminus socket carrier provides arbitrary kread64/kwrite64 (MTE-safe via PTOV aperture)
 - Cannot load additional ANE models without MTE panic on A18+ hardware
 - **CAN** do kcall via exception port with JOP disable flag (kwrite only)
 - Can patch any kernel data memory (not code, not page tables, not tag storage)
 - SPTM/TXM enforce page table integrity, code signing, tag storage protection
 - PAC bypassed via JOP disable flag; no gadgets needed
+- DMA corruption of ANE objects mitigated by pipe count zeroing (race-dependent)
