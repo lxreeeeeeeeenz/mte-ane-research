@@ -181,26 +181,81 @@ See [thread-set-state-analysis.md](thread-set-state-analysis.md) for full disass
 
 ---
 
+---
+
+## Vector 8: TCO Gadget via kcall
+
+**Concept**: Use the exception port kcall (Vector 7) to execute a kernel function
+that contains `MSR TCO, #1`, then return with tag checks disabled.
+
+**What we know** (from [tco-analysis.md](tco-analysis.md)):
+- 291 `MSR TCO, #1` and 309 `MSR TCO, #0` instructions in kernel `__TEXT_EXEC`
+- Zero TCO instructions in the ANE kext
+- `machine_thread_set_state` CPSR mask is `0xF0000000` (NZCV only) — does NOT include TCO (bit 25)
+- TCO is a user-accessible PSTATE field (can be set from EL0)
+
+**Feasibility**: PARTIAL
+
+No clean `MSR TCO, #1; RET` gadgets exist. Every TCO disable site is followed by
+the actual tag-unsafe work and then `MSR TCO, #0` before returning. Setting PSTATE.TCO
+via kcall would require finding or constructing a function that sets TCO without
+clearing it before the exception return.
+
+**Key insight**: Even if we could set TCO on aned's threads, the aned crash happens
+in a kernel workloop callback — the kernel may clear TCO at exception entry boundaries.
+
+---
+
+## Vector 9: ANE Backend Retention
+
+**Concept**: Don't release the ANE backend on MTE hardware. The DMA-corrupted
+pointers are only dereferenced during ANE client teardown (IOServiceClose, model
+unload). Keeping the connection alive avoids the crash path entirely.
+
+**What we know** (confirmed via panic backtrace analysis):
+- Crash is in ANE kext's IOCommandGate::runAction callback during teardown
+- The function at kext+0x7f614 walks ANE request queues at object offsets
+  0xa0, 0xb0, 0x198, 0x1f60, 0x1f70, 0x1fb8, 0x1fec, 0x1ff0
+- DMA OOB write corrupts pointer at object+0xa0 with wrong MTE tag
+- The MTE_ANE_DIRECT_FALLBACK mode (which keeps ANE alive) doesn't panic
+- Previous fix attempts (SIGSTOP, P_WEXIT) failed because crash is in-kernel
+
+**Feasibility**: **YES — implemented and deployed (v3 fix)**
+
+**Implementation**: Guard all ANE teardown paths with `gKrwMteCarrierOnly` flag.
+When set, skip IOServiceClose, model unload, and daemon connection release.
+Let process exit handle cleanup via kernel-side reaper (which uses TCO).
+
+---
+
 ## Summary
 
 | # | Vector | Feasible | Key Blocker |
 |---|--------|----------|-------------|
 | 1 | PSTATE.TCO patching | Partial (EL0 only) | Doesn't affect kernel-mode checks |
-| 2 | SCTLR_EL1.TCF clearing | No | System register + SCTLRMASK lock |
+| 2 | SCTLR_EL1.TCF clearing | No | System register + SPTM |
 | 3 | Page table MTE bits | No | SPTM absolute protection |
 | 4 | Tag storage write | No | SPTM domain ownership |
 | 5 | Untagged memory targeting | Maybe | Need to find useful untagged zones |
 | 6 | TikTag speculative leak | No | TCE + doesn't fix DMA tag update |
 | **7** | **Exception port kcall** | **YES** | **None — confirmed in kernelcache** |
+| 8 | TCO gadget via kcall | Partial | No clean gadgets; TCO cleared at exception boundaries |
+| **9** | **ANE backend retention** | **YES** | **None — avoids teardown crash entirely** |
 
 ## Recommended Path
 
-**Primary: Exception port kcall (Vector 7)**. Confirmed in iOS 27.2.1 kernelcache
-disassembly. The JOP disable flag at thread+0x100 bypasses all PAC validation in
-`machine_thread_set_state`. lara-f2 already implements this. No MTE bypass needed
-because the attack path is:
-1. Terminus socket carrier → kread/kwrite (ICMPv6, no tagged memory)
-2. kwrite to JOP flag → exception port kcall (no ANE DMA, no tagged memory)
+**Primary: Exception port kcall (Vector 7) + ANE retention (Vector 9)**.
+
+The confirmed attack path on iOS 27.2.1 / A19 Pro:
+1. Terminus ANE DMA OOB write → initial kread/kwrite
+2. Socket carrier setup via PTOV physical aperture → stable kread/kwrite
+3. **ANE backend RETAINED** (no teardown → no MTE panic in aned)
+4. kwrite to JOP disable flag → exception port kcall
+5. Full kcall → sandbox escape, unsandbox, remount, etc.
+
+The socket carrier is MTE-safe (see [socket-carrier-mte-safety.md](socket-carrier-mte-safety.md)).
+The exception port kcall bypasses PAC (see [thread-set-state-analysis.md](thread-set-state-analysis.md)).
+SPTM dispatch is unreachable from EL1 (see [sptm-dispatch-table.md](sptm-dispatch-table.md)).
 
 **Fallback paths** (if JOP disable is hardened in future iOS):
 1. Data-only exploitation (decompose features into kread/kwrite)
