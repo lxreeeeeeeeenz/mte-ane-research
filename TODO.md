@@ -1,0 +1,55 @@
+# TODO — MTE Bypass Research
+
+## Immediate (Mac session)
+
+- [x] Disassemble `machine_thread_set_state` from iOS 27.2.1 kernelcache
+  - **DONE**: PAC validator at 0xadb3a40 checks machine.flags bit 0
+  - When JOP disabled: all PAC signing/verification SKIPPED
+  - Exception port kcall confirmed viable via kwrite alone
+  - See docs/thread-set-state-analysis.md
+
+- [x] Build lara-f2 on Mac and verify existing features compile
+  - Device build (arm64e) succeeds
+  - Simulator build blocked by device-only exploit libraries
+
+- [x] Create `mte-research` branch on lara-f2 with test harness
+  - Branch pushed with mte_experiments.{h,m}
+  - Zone enumeration, untagged scanner, TCO/TCF, kcall test stubs
+  - Compiles successfully, needs offset config and device testing
+
+## Device testing (next)
+
+- [ ] Run lara-f2 mte-research branch on iPhone 17 Pro Max
+  - Verify Terminus socket carrier establishes kread/kwrite
+  - Test RemoteCall session with JOP disable flag
+  - Run mte_test_exception_kcall() 
+  - Verify machine_flags offset on 27.2.1 (disassembly shows +0x100 from TPIDR_EL1)
+
+## Medium term
+
+- [ ] Search kernelcache for PAC signing gadgets (fallback if JOP disable is hardened)
+- [x] Check CVE-2026-20700 — userland only, patched iOS 26.3+, not useful for kernel kcall
+- [x] Audit all lara-f2 features: kcall vs kwrite-only (see docs/feature-audit.md)
+- [x] Exception port kcall confirmed viable — JOP disable flag bypasses PAC
+
+## Research gaps (partially resolved)
+
+- [ ] Identify which kernel allocator zones are NOT MTE-tagged on iOS 27.2.1
+  - Needs device test with mte_enumerate_zones()
+- [ ] Determine if kernel stack pages are MTE-tagged
+  - Unconfirmed — heap (kalloc) is confirmed tagged
+- [ ] Check whether `kmem_alloc` (non-kalloc) buffers are tagged
+  - Likely tagged by design, unconfirmed specifically
+- [x] Verify physical aperture status on A19
+  - SPTM-mediated, effectively unusable from EL1
+- [x] Check SCTLRMASK_EL1 state on A19
+  - TCF bits highly likely locked by SPTM (GL2 sole authority)
+
+## Repo updates
+
+- [x] Add docs/terminus.md
+- [x] Correct attribution across docs
+- [x] Push kernelcache disassembly findings (docs/thread-set-state-analysis.md)
+- [x] Update alternative-kcall.md with confirmed thread_set_state analysis
+- [x] Add docs/mte-deep-research.md with SPTM/tagging/bypass findings
+- [ ] Update bypass-vectors.md with zone scan results (needs device)
