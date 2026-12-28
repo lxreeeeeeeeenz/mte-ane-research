@@ -27,10 +27,15 @@
 
 ## Medium term
 
-- [ ] Search kernelcache for PAC signing gadgets (fallback if JOP disable is hardened)
+- [x] Search kernelcache for PAC signing gadgets (fallback if JOP disable is hardened)
+  - 397 sign+RET gadgets found, all on x16/x17 (arm64e convention)
+  - 151 PACIB, 36 PACDB, 8 PACIA, 1 PACIZA — backup plan documented
+  - See docs/pac-gadgets.md
 - [x] Check CVE-2026-20700 — userland only, patched iOS 26.3+, not useful for kernel kcall
 - [x] Audit all lara-f2 features: kcall vs kwrite-only (see docs/feature-audit.md)
 - [x] Exception port kcall confirmed viable — JOP disable flag bypasses PAC
+- [x] Verify machine.flags offset: lara-f2 dynamic resolution matches kernelcache +0x100
+  - See docs/machine-flags-offset.md
 
 ## Research gaps (partially resolved)
 
@@ -53,3 +58,5 @@
 - [x] Update alternative-kcall.md with confirmed thread_set_state analysis
 - [x] Add docs/mte-deep-research.md with SPTM/tagging/bypass findings
 - [ ] Update bypass-vectors.md with zone scan results (needs device)
+- [x] Add docs/mte-research-survey.md — TikTag, Calif MIE bypass, EMTE architecture
+- [x] Add docs/feature-audit.md — full lara-f2 feature categorization
