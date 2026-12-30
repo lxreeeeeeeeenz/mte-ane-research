@@ -24,13 +24,19 @@ This means:
 
 No additional ANE model loads needed. No SPTM bypass needed. No MTE bypass needed.
 
-## Problem (solved)
+## Problem (solved — integrated upstream)
 
 Terminus provides kernel R/W via an ANE HWX parser OOB write (plane ID > 3 in PlanarMap property 0x581). The initial ANE DMA write establishes a socket carrier — PTOV-mapped socketpair with fake mbuf for KRW that is fully MTE-safe (physical aperture bypasses tag checks).
 
 The problem was **kcall** (arbitrary kernel function calls). RemoteCall's original path loaded additional ANE models for exception-port kcall setup. Each model load triggers DMA writes that bypass the CPU's MTE tag update mechanism, causing tag check fault panics on A18+/A19.
 
 **Solution**: The JOP disable flag at `thread->machine.flags` bit 0 bypasses PAC validation in `machine_thread_set_state`, allowing exception port kcall with only kread/kwrite — no additional ANE model loads needed.
+
+### Root cause identified and fixed
+
+`KRWIsApertureAddress()` masked the address to 56 bits before shifting by 40, leaving only 16 bits to compare against `0xfffffd`. That condition could never match 42-bit physical-aperture pointers (`0xfffffd…` / `0xfXfffd…`), so the socket carrier page-table setup rejected every valid MTE kernel range. [@Eld3rly](https://github.com/Eld3rly) identified and fixed this in their [lara-f2 fork](https://github.com/Eld3rly/lara-f2), along with tagged-pointer normalization in RemoteCall init and a broken ANE port scan skip for MTE hardware.
+
+**Integration status**: [PR #297](https://github.com/Ping-2o/lara-f2/pull/297) open on upstream lara-f2, cherry-picked from Eld3rly's `fix/a19-terminus-socket` branch. Builds on our earlier symptom-level fixes (#212 shmem LRU eviction, #216 resume retry loop break).
 
 ## Panic Signature (the problem this solves)
 
@@ -117,6 +123,7 @@ See [`docs/socket-carrier-mte.md`](docs/socket-carrier-mte.md) for the carrier s
 - [`docs/mie-internals.md`](docs/mie-internals.md) — Apple MIE architecture: EMTE, TCE, zone IDs, CVE-2026-28952 analysis
 - [`docs/zone-id-mapping.md`](docs/zone-id-mapping.md) — Complete RO zone ID mapping from kernelcache disassembly
 - [`docs/research-session-dec28.md`](docs/research-session-dec28.md) — Session summary: CVE-2026-28952, zone IDs, EMTE, 21K function map
+- [`docs/research-session-dec30.md`](docs/research-session-dec30.md) — Session summary: RemoteCall MTE root cause, Eld3rly integration, PR #297
 
 ## aned Panic Fix
 
@@ -136,6 +143,10 @@ port to find the ANE engine descriptor object, then zero the pipe_count field at
 
 ## Community Research
 
+- [Eld3rly/lara-f2](https://github.com/Eld3rly/lara-f2):
+  Fork with full RemoteCall MTE hardening — terminus runtime refactoring, 42-bit aperture fix,
+  wide-VA pointer normalization, socket carrier repair, aned panic mitigation. Credits our
+  shmem cache LRU and resume retry work. Integrated via [PR #297](https://github.com/Ping-2o/lara-f2/pull/297).
 - [kaffeindecaf/Apple-MTE-Research](https://github.com/kaffeindecaf/Apple-MTE-Research):
   "no published bypass corrupts tagged memory on A19" — surviving chains use data-only
   logic flaws or trusted-writer abuse (CVE-2026-28952, `_zalloc_ro_mut` overflow)
@@ -166,14 +177,15 @@ port to find the ANE engine descriptor object, then zero the pipe_count field at
 
 ## Next Steps
 
-1. **Device test** of v4 IPA (pipe count zeroing + ANE backend release) on iPhone 17 Pro Max (27.2.1)
-2. **Test RemoteCall session** with JOP disable flag after pipe count fix
-3. **Sandbox escape**: implement data-only extension path patching (Technique 1)
-4. ~~**Credential escalation**: resolve zone_id for PROC_RO~~ → **DONE**: ZONE_ID_PROC_RO = 0x26 (38)
-5. **Root escalation**: call _zalloc_ro_mut(0x26, proc_ro, ucred_off, op, &kern_ucred, 8)
+1. ~~**Device test** of v4 IPA~~ → **Validated by Eld3rly's fork** (v2.0.4-terminus, builds 140-144)
+2. ~~**Test RemoteCall session** with JOP disable flag~~ → **Working** — Eld3rly's fork runs full RemoteCall on iPhone18,x with no `-16`/`-4` errors
+3. **Wait for PR #297 merge** on upstream lara-f2, then close symptom-level PRs (#212, #216)
+4. **Sandbox escape**: implement data-only extension path patching (Technique 1)
+5. ~~**Credential escalation**: resolve zone_id for PROC_RO~~ → **DONE**: ZONE_ID_PROC_RO = 0x26 (38)
+6. **Root escalation**: call _zalloc_ro_mut(0x26, proc_ro, ucred_off, op, &kern_ucred, 8)
    - Per-CPU affinity: kcall thread must match target element's CPU partition
-6. **HWX model modification** (Approach C): shift DMA OOB write target
-7. **MTE zone mapping**: run mte_enumerate_zones() on device
+7. **HWX model modification** (Approach C): shift DMA OOB write target
+8. **MTE zone mapping**: run mte_enumerate_zones() on device
 
 ## Constraints
 

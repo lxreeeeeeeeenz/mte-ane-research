@@ -17,10 +17,15 @@
   - Zone enumeration, untagged scanner, TCO/TCF, kcall test stubs
   - Compiles successfully, needs offset config and device testing
 
-## Device testing (next)
+## Device testing (validated externally)
 
+- [x] RemoteCall on MTE hardware validated by Eld3rly's fork (v2.0.1 through v2.2.0)
+  - Root cause: `KRWIsApertureAddress()` 56-bit mask broke 42-bit aperture pointers
+  - Fix: correct wide-VA pointer masking + tagged target memory access repair
+  - Socket carrier setup works after skipping broken ANE port scan on MTE hardware
+  - Integration PR: [Ping-2o/lara-f2#297](https://github.com/Ping-2o/lara-f2/pull/297)
 - [ ] Run lara-f2 mte-research branch on iPhone 17 Pro Max
-  - Verify Terminus socket carrier establishes kread/kwrite
+  - ~~Verify Terminus socket carrier establishes kread/kwrite~~ (confirmed by Eld3rly)
   - Test RemoteCall session with JOP disable flag
   - Run mte_test_exception_kcall() 
   - Verify machine_flags offset on 27.2.1 (disassembly shows +0x100 from TPIDR_EL1)
